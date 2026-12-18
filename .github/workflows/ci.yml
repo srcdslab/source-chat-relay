@@ -181,10 +181,51 @@ jobs:
         working-directory: docs
         run: yarn gatsby build --prefix-paths
 
+  # One archive per SourceMod version, each with its Plugin build and the same Server
+  # binaries: <repo>-<version>-sm1.12.tar.gz, -sm1.13 and -smlatest. The shared release
+  # workflow alone would ship the plugin builds without the server (2026-12-18, #15).
+  package:
+    name: Package
+    needs: [build, server]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Create archives
+        run: |
+          set -euo pipefail
+          version="latest"
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME}"
+          fi
+          mkdir -p dist
+          for dir in artifacts/Plugin-sm*/; do
+            label="$(basename "$dir")"
+            label="${label#Plugin-}"
+            rm -rf pkg && mkdir pkg
+            cp -R "$dir" pkg/Plugin
+            cp -R artifacts/Server pkg/Server
+            tar -czf "dist/${{ github.event.repository.name }}-${version}-${label}.tar.gz" -C pkg Plugin Server
+          done
+          ls -l dist
+
+      - name: Upload archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-packages
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Release
-    needs: build
+    needs: package
     permissions:
       contents: write
       actions: read
     uses: srcdslab/ci-workflows/.github/workflows/shared_release_plugin.yml@v1
+    with:
+      artifact-pattern: release-packages
+      prepackaged: true
